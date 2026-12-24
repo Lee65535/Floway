@@ -2,6 +2,7 @@ import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_OPTIONS } from './defaults.ts';
 import type { CustomModelsResponse, CustomRawModel } from './fetch-models.ts';
 import { inferEndpointsFromModelId } from './infer-endpoints.ts';
+import { enrichCustomModelCapabilities } from './known-capabilities.ts';
 import {
   publicModelId,
   resolveEffectiveOptions,
@@ -111,14 +112,14 @@ const finalizeCustomModels = (
     const endpoints = autoModelEndpoints(rawModel, configuredEndpoints);
     const kind = kindForEndpoints(endpoints);
     const generation = autoModelGeneration(kind, rawModel, endpoints);
-    models.push({
+    models.push(enrichCustomModelCapabilities({
       ...customRawToUpstreamModel(rawModel),
       kind,
       endpoints,
       upstreamData: rawModel.id,
       options,
       ...(generation ? { generation } : {}),
-    });
+    }));
   }
   return models;
 };
@@ -148,7 +149,9 @@ export const projectCustomManualModels = (
     if (model.display_name !== undefined) internal.display_name = model.display_name;
     if (model.pricing) internal.pricing = model.pricing;
     if (kind === 'generation' && model.generation) internal.generation = model.generation;
-    return internal;
+    // Local patch: operator-authored rows keep whatever they declare, but blank
+    // capability fields are still filled from the bundled catalog.
+    return enrichCustomModelCapabilities(internal);
   });
 };
 
