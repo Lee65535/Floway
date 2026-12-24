@@ -178,6 +178,14 @@ export const enrichCustomModelCapabilities = (model: UpstreamModel): UpstreamMod
       };
     }
   }
+  // `thinking: true` only means "the model reasons"; the catalog often knows
+  // the real control is an effort level (Gemini 3's thinkingLevel). An
+  // unbounded budget placeholder next to a known effort list would make clients
+  // offer a budget the model may not take.
+  if (reasoning.effort !== undefined && reasoning.budget_tokens !== undefined
+    && reasoning.budget_tokens.min === undefined && reasoning.budget_tokens.max === undefined) {
+    delete reasoning.budget_tokens;
+  }
   if (Object.keys(reasoning).length > 0) generation.reasoning = reasoning;
 
   const reconciled = reconcileGenerationForEndpoints(Object.keys(generation).length > 0 ? generation : undefined, model.endpoints);
