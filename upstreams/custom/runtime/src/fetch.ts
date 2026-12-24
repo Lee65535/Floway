@@ -85,12 +85,16 @@ export const customFetchModels = async (
   fetcher: Fetcher,
   pageToken?: string,
 ): Promise<Response> => {
-  const basePath = config.modelsFetch.endpoint ?? '/v1/models';
+  const { authStyle } = config.modelsFetch;
+  // Gemini's public API lists its catalogue under `/v1beta/models` (the
+  // `/v1/models` path only exposes a subset). Match the admin UI's placeholder
+  // so enabling `x-goog-api-key` without an explicit endpoint reaches the full
+  // listing, including `thinking` capabilities and nextPageToken paging.
+  const basePath = config.modelsFetch.endpoint ?? (authStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models');
   const path = pageToken === undefined
     ? basePath
     : `${basePath}${basePath.includes('?') ? '&' : '?'}pageToken=${encodeURIComponent(pageToken)}`;
   const headers: [string, string][] = init.headers ? [...new Headers(init.headers)] : [];
-  const { authStyle } = config.modelsFetch;
   if (config.apiKey !== '' && authStyle === 'x-api-key') {
     replaceHeaderLine(headers, 'x-api-key', config.apiKey);
     if (!hasHeaderLine(headers, 'anthropic-version')) headers.push(['anthropic-version', ANTHROPIC_VERSION]);

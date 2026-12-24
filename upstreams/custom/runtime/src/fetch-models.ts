@@ -267,6 +267,12 @@ const parseGeminiModel = (value: unknown): CustomRawModel | null => {
       ...(outputTokenLimit !== undefined ? { max_output_tokens: outputTokenLimit } : {}),
     };
   }
+  // `thinking: true` is Gemini's only per-model capability flag. Gemini exposes
+  // no effort levels in its listing — the knob is a numeric thinkingBudget, so
+  // declare a budget without bounds (models.dev fills known bounds later).
+  if (value.thinking === true) {
+    model.generation = { reasoning: { budget_tokens: {} } };
+  }
   // Only models that advertise generateContent can serve generation routes.
   if (Array.isArray(value.supportedGenerationMethods)
     && !value.supportedGenerationMethods.includes('generateContent')) return null;

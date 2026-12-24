@@ -253,4 +253,54 @@ describe('custom Gemini support', () => {
       'https://generativelanguage.googleapis.com/v1beta/models?pageToken=page-2',
     ]);
   });
+
+  test('x-goog-api-key defaults the catalog path to /v1beta/models and maps thinking to a reasoning budget', async () => {
+    const record = buildUpstream();
+    const fetchRecord: UpstreamRecord = {
+      ...record,
+      config: { ...(record.config as Record<string, unknown>), modelsFetch: { enabled: true, authStyle: 'x-goog-api-key' } },
+    };
+    const urls: string[] = [];
+    let sentHeader: string | null = null;
+
+    await withMockedFetch(
+      observed => {
+        urls.push(observed.url);
+        sentHeader = observed.headers.get('x-goog-api-key');
+        return jsonResponse({
+          models: [
+            {
+              name: 'models/gemini-3.1-pro-preview',
+              displayName: 'Gemini 3.1 Pro Preview',
+              inputTokenLimit: 1048576,
+              outputTokenLimit: 65536,
+              thinking: true,
+              supportedGenerationMethods: ['generateContent'],
+            },
+            {
+              name: 'models/gemini-2.5-pro',
+              inputTokenLimit: 1048576,
+              outputTokenLimit: 65536,
+              thinking: true,
+              supportedGenerationMethods: ['generateContent'],
+            },
+          ],
+        });
+      },
+      async () => {
+        const models = await customUpstreamRegistration.getModels(fetchRecord, {
+          fetcher: directFetcher,
+          repo: stubUpstreamRuntimeRepo(),
+        });
+        expect(models.map(model => model.id)).toEqual(['gemini-3.1-pro-preview', 'gemini-2.5-pro']);
+        // Gemini's listing declares thinking without effort levels; models.dev
+        // supplies the effort list / budget bounds.
+        expect(models[0]!.generation?.reasoning?.effort).toBeDefined();
+        expect(models[1]!.generation?.reasoning?.budget_tokens).toEqual({ min: 128, max: 32768 });
+      },
+    );
+
+    expect(urls).toEqual(['https://generativelanguage.googleapis.com/v1beta/models']);
+    expect(sentHeader).toBe('AIza-test');
+  });
 });

@@ -162,12 +162,20 @@ export const enrichCustomModelCapabilities = (model: UpstreamModel): UpstreamMod
     }
   }
   if (reasoning.can_disable === undefined && row.x === 1) reasoning.can_disable = true;
-  if (reasoning.budget_tokens === undefined && row.b !== undefined) {
+  if (row.b !== undefined) {
     const [minRaw, maxRaw] = row.b.split(',');
     const min = minRaw !== '' && Number.isFinite(Number(minRaw)) ? Number(minRaw) : undefined;
     const max = maxRaw !== '' && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : undefined;
-    if (min !== undefined || max !== undefined) {
-      reasoning.budget_tokens = { ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+    // Fill bounds the upstream left open: a declared-but-unbounded budget (e.g.
+    // Gemini's `thinking` flag) still gets the catalog's known range.
+    const existingBudget = reasoning.budget_tokens;
+    const nextMin = existingBudget?.min ?? min;
+    const nextMax = existingBudget?.max ?? max;
+    if (nextMin !== undefined || nextMax !== undefined) {
+      reasoning.budget_tokens = {
+        ...(nextMin !== undefined ? { min: nextMin } : {}),
+        ...(nextMax !== undefined ? { max: nextMax } : {}),
+      };
     }
   }
   if (Object.keys(reasoning).length > 0) generation.reasoning = reasoning;
