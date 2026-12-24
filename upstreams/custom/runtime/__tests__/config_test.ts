@@ -154,3 +154,28 @@ test('openaiResponsesWebSocket defaults to false and validates boolean type', ()
     Error,
   );
 });
+
+test('a Gemini-only upstream authenticates the catalog fetch with x-goog-api-key', () => {
+  const withEndpoints = (endpoints: Record<string, object>, modelsFetch?: unknown) => ({
+    ...baseRecord,
+    config: {
+      ...(baseRecord.config as Record<string, unknown>),
+      endpoints,
+      ...(modelsFetch === undefined ? {} : { modelsFetch }),
+    },
+  });
+  // The legacy default (and any UI-authored value) is bearer; Gemini's API
+  // rejects that, so the parser normalizes it to the header the API accepts.
+  expect(assertCustomUpstreamRecord(withEndpoints({ geminiGenerateContent: {} }, { enabled: true, authStyle: 'bearer' })).config.modelsFetch.authStyle)
+    .toBe('x-goog-api-key');
+  // An omitted style derives from the endpoints; the openai default stays bearer.
+  expect(assertCustomUpstreamRecord(withEndpoints({ geminiGenerateContent: {} })).config.modelsFetch.authStyle).toBe('x-goog-api-key');
+  expect(assertCustomUpstreamRecord(withEndpoints({ geminiGenerateContent: {} }, { enabled: true })).config.modelsFetch.authStyle).toBe('x-goog-api-key');
+  expect(assertCustomUpstreamRecord(withEndpoints({ openaiChatCompletions: {} })).config.modelsFetch.authStyle).toBe('bearer');
+  // A mixed upstream keeps whatever the operator chose (bearer is meaningful there).
+  expect(assertCustomUpstreamRecord(withEndpoints({ geminiGenerateContent: {}, openaiChatCompletions: {} }, { enabled: true, authStyle: 'bearer' })).config.modelsFetch.authStyle)
+    .toBe('bearer');
+  // An explicit other style is honored.
+  expect(assertCustomUpstreamRecord(withEndpoints({ geminiGenerateContent: {} }, { enabled: true, authStyle: 'x-api-key' })).config.modelsFetch.authStyle)
+    .toBe('x-api-key');
+});

@@ -57,7 +57,9 @@ const customConfigSchema = z.object({
   // parsing happens in the runtime.
   modelsFetch: z.object({
     enabled: z.boolean(),
-    authStyle: z.enum(['bearer', 'x-api-key', 'x-goog-api-key']),
+    // Omitted derives from the configured endpoints: `x-goog-api-key` for a
+    // Gemini-only upstream, `bearer` otherwise.
+    authStyle: z.enum(['bearer', 'x-api-key', 'x-goog-api-key']).exactOptional(),
     endpoint: z.string().exactOptional(),
   }).exactOptional(),
   // Seconds this upstream promises to retain stored Responses API items for

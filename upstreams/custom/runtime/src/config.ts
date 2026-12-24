@@ -198,23 +198,46 @@ const customAuthStyleField = (value: unknown): CustomAuthStyle => {
   return value as CustomAuthStyle;
 };
 
+// Gemini's generative-language API accepts its credential only in
+// `x-goog-api-key`: an `Authorization: Bearer` request comes back 401 with
+// "Request had invalid authentication credentials". A custom upstream that
+// serves only the Gemini protocol therefore always authenticates that way — any
+// legacy `bearer` value (the default the catalog-fetch toggle predates Gemini
+// support with) is normalized to it, and an omitted style derives from the
+// endpoints.
+export const isGeminiOnlyEndpoints = (endpoints: ModelEndpoints): boolean => {
+  const keys = Object.keys(endpoints);
+  return keys.length === 1 && keys[0] === 'geminiGenerateContent';
+};
+
+export const defaultModelsFetchAuthStyle = (endpoints: ModelEndpoints): CustomAuthStyle =>
+  isGeminiOnlyEndpoints(endpoints) ? 'x-goog-api-key' : 'bearer';
+
+const normalizeModelsFetchAuthStyle = (modelsFetch: CustomModelsFetch, endpoints: ModelEndpoints): CustomModelsFetch =>
+  modelsFetch.authStyle === 'bearer' && isGeminiOnlyEndpoints(endpoints)
+    ? { ...modelsFetch, authStyle: 'x-goog-api-key' }
+    : modelsFetch;
+
 // The /models fetch toggle. The catalog endpoint has no request protocol to
 // infer from, so it carries its own authentication scheme: the header name the
 // upstream expects (`bearer` means an Authorization header). Absent defaults to
-// enabled bearer fetches for configs that predate the toggle. `endpoint` is
-// the optional `/models` path override; null/empty parse as "no override".
-const modelsFetchField = (value: unknown): CustomModelsFetch => {
-  if (value === undefined) return { enabled: true, authStyle: 'bearer' };
+// enabled fetches — bearer, except for a Gemini-only upstream, which gets
+// `x-goog-api-key` (see above). `endpoint` is the optional `/models` path
+// override; null/empty parse as "no override".
+const modelsFetchField = (value: unknown, endpoints: ModelEndpoints): CustomModelsFetch => {
+  if (value === undefined) return { enabled: true, authStyle: defaultModelsFetchAuthStyle(endpoints) };
   if (!isRecord(value)) throw new Error('Malformed custom upstream config: modelsFetch must be an object');
   if (typeof value.enabled !== 'boolean') throw new Error('Malformed custom upstream config: modelsFetch.enabled must be a boolean');
-  const authStyle = customAuthStyleField(value.authStyle);
+  const authStyle = value.authStyle === undefined
+    ? defaultModelsFetchAuthStyle(endpoints)
+    : customAuthStyleField(value.authStyle);
 
   if (value.endpoint === undefined || value.endpoint === null || value.endpoint === '') {
-    return { enabled: value.enabled, authStyle };
+    return normalizeModelsFetchAuthStyle({ enabled: value.enabled, authStyle }, endpoints);
   }
   const validPath = validateUpstreamPath(value.endpoint, 'modelsFetch.endpoint');
   if (!validPath.ok) throw new Error(`Malformed custom upstream config: ${validPath.error}`);
-  return { enabled: value.enabled, authStyle, endpoint: validPath.value };
+  return normalizeModelsFetchAuthStyle({ enabled: value.enabled, authStyle, endpoint: validPath.value }, endpoints);
 };
 
 const openaiResponsesRetentionSecondsField = (value: unknown): number => {
@@ -253,14 +276,15 @@ export const validateCustomManualModels = (value: unknown): UpstreamModelConfig[
 export const parseCustomUpstreamConfig = (config: unknown): CustomUpstreamConfig => {
   if (!isRecord(config)) throw new Error('Malformed custom upstream config: config must be an object');
 
+  const endpoints = endpointsField(config.endpoints, 'custom upstream config: endpoints', { allowEmpty: true });
   return {
     apiKey: apiKeyField(config.apiKey),
     baseUrl: baseUrlField(config.baseUrl),
-    endpoints: endpointsField(config.endpoints, 'custom upstream config: endpoints', { allowEmpty: true }),
+    endpoints,
     ...(config.pathOverrides !== undefined ? { pathOverrides: pathOverridesField(config.pathOverrides) } : {}),
     ...(config.clientProfile !== undefined && config.clientProfile !== null ? { clientProfile: clientProfileField(config.clientProfile) } : {}),
     ingressHeadersRules: ingressHeadersRulesField(config.ingressHeadersRules),
-    modelsFetch: modelsFetchField(config.modelsFetch),
+    modelsFetch: modelsFetchField(config.modelsFetch, endpoints),
     openaiResponsesRetentionSeconds: openaiResponsesRetentionSecondsField(config.openaiResponsesRetentionSeconds),
     openaiResponsesWebSocket: openaiResponsesWebSocketField(config.openaiResponsesWebSocket),
   };

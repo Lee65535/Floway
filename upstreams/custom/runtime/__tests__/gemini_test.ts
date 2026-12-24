@@ -304,3 +304,35 @@ describe('custom Gemini support', () => {
     expect(sentHeader).toBe('AIza-test');
   });
 });
+
+test('a Gemini-only upstream sends its key in x-goog-api-key, never Authorization: Bearer', async () => {
+  const record = buildUpstream();
+  const fetchRecord: UpstreamRecord = {
+    ...record,
+    config: { ...(record.config as Record<string, unknown>), modelsFetch: { enabled: true, authStyle: 'bearer' } },
+  };
+  const seen: { url: string; authorization: string | null; goog: string | null }[] = [];
+
+  await withMockedFetch(
+    request => {
+      seen.push({
+        url: request.url,
+        authorization: request.headers.get('authorization'),
+        goog: request.headers.get('x-goog-api-key'),
+      });
+      return jsonResponse({ models: [] });
+    },
+    async () => {
+      await customUpstreamRegistration.getModels(fetchRecord, {
+        fetcher: directFetcher,
+        repo: stubUpstreamRuntimeRepo(),
+      });
+    },
+  );
+
+  expect(seen).toEqual([{
+    url: 'https://generativelanguage.googleapis.com/v1beta/models',
+    authorization: null,
+    goog: 'AIza-test',
+  }]);
+});
