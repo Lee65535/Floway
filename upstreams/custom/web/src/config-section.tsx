@@ -1,4 +1,3 @@
-import { ChevronDown12Regular } from '@fluentui/react-icons';
 import { Controller, useFormContext, useWatch } from 'react-hook-form';
 
 import { CustomIngressHeaderRules } from './ingress-header-rules';
@@ -29,11 +28,6 @@ import {
 import {
   Checkbox,
   Field,
-  Menu,
-  MenuItemRadio,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
   MessageBar,
   MessageBarBody,
   Option,
@@ -66,16 +60,21 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
   const { t } = useTranslation();
   const { control } = useFormContext<CustomFormValues>();
   const fetchesCatalog = useWatch({ control, name: 'config.modelsFetch.enabled' });
+  const clientProfile = useWatch({ control, name: 'config.clientProfile' });
+  const endpoints = useWatch({ control, name: 'config.endpoints' });
+  // An upstream serving only Gemini Models takes its key in x-goog-api-key;
+  // the server normalizes a stored `bearer` to that, and an unset style reads
+  // as the same derived value here.
+  const modelsFetchAuthStyle = useWatch({ control, name: 'config.modelsFetch.authStyle' })
+    ?? (Object.keys(endpoints).length === 1 && endpoints.geminiGenerateContent !== undefined ? 'x-goog-api-key' : 'bearer');
   const modelsFetchAuthStyleLabel = (value: CustomDashboardUpstreamRecord['config']['modelsFetch']['authStyle']) => {
     switch (value) {
     case 'bearer': return t('upstreamVendors.custom.editor.auth.bearer');
     case 'x-api-key': return 'x-api-key';
     case 'x-goog-api-key': return 'x-goog-api-key';
+    default: return t('upstreamVendors.custom.editor.auth.bearer');
     }
   };
-  const modelsFetchAuthStyle = useWatch({ control, name: 'config.modelsFetch.authStyle' });
-  const clientProfile = useWatch({ control, name: 'config.clientProfile' });
-  const endpoints = useWatch({ control, name: 'config.endpoints' });
   return (
     <div className="grid gap-4">
       <Field label={t('upstreamWeb.editor.fields.baseUrl')}>
@@ -118,44 +117,28 @@ export function CustomConfig({ readOnly }: UpstreamConfigSectionProps<CustomDash
         />
       )} />
       {fetchesCatalog && (
-        <Field label={{
-          className: '!w-full !max-w-full',
-          children: <span className="flex w-full min-w-0 items-center justify-between gap-3">
-            <span className="floway-control-label truncate">{t('upstreamVendors.custom.editor.fields.catalogPath')}</span>
+        <>
+          <Field label={t('upstreamVendors.custom.editor.fields.fetchModelsAuthStyle')}>
             <Controller control={control} name="config.modelsFetch.authStyle" render={({ field }) => (
-              <Menu
-                // The trigger sits at the right edge of the field's label row,
-                // so the menu opens from that edge rather than the left one.
-                positioning={{ position: 'below', align: 'end' }}
-                checkedValues={{ authStyle: [field.value] }}
-                onCheckedValueChange={(_, data) => {
-                  if (!readOnly && data.checkedItems[0] !== undefined) field.onChange(data.checkedItems[0]);
+              <Dropdown
+                aria-label={t('upstreamVendors.custom.editor.fields.fetchModelsAuthStyle')}
+                readOnly={readOnly}
+                selectedOptions={[field.value]}
+                value={modelsFetchAuthStyleLabel(field.value)}
+                onOptionSelect={(_, data) => {
+                  if (!readOnly && data.optionValue !== undefined) field.onChange(data.optionValue);
                 }}
               >
-                <MenuTrigger disableButtonEnhancement>
-                  <button
-                    aria-label={t('upstreamVendors.custom.editor.fields.fetchModelsAuthStyle')}
-                    className="winui-focus-rect floway-control-label inline-flex flex-none items-center gap-1.5 border-0 bg-transparent p-0 text-fui-fg1"
-                    disabled={readOnly}
-                    type="button"
-                  >
-                    <span>{modelsFetchAuthStyleLabel(field.value)}</span>
-                    <ChevronDown12Regular aria-hidden className="block flex-none" />
-                  </button>
-                </MenuTrigger>
-                <MenuPopover>
-                  <MenuList>
-                    <MenuItemRadio name="authStyle" value="bearer">{t('upstreamVendors.custom.editor.auth.bearer')}</MenuItemRadio>
-                    <MenuItemRadio name="authStyle" value="x-api-key">x-api-key</MenuItemRadio>
-                    <MenuItemRadio name="authStyle" value="x-goog-api-key">x-goog-api-key</MenuItemRadio>
-                  </MenuList>
-                </MenuPopover>
-              </Menu>
+                <Option value="bearer">{t('upstreamVendors.custom.editor.auth.bearer')}</Option>
+                <Option value="x-api-key">x-api-key</Option>
+                <Option value="x-goog-api-key">x-goog-api-key</Option>
+              </Dropdown>
             )} />
-          </span>,
-        }}>
-          <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
-        </Field>
+          </Field>
+          <Field label={t('upstreamVendors.custom.editor.fields.catalogPath')}>
+            <Controller control={control} name="config.modelsFetch.endpoint" render={({ field }) => <Input className="font-mono" name={field.name} onBlur={field.onBlur} onChange={(_, data) => field.onChange(data.value)} placeholder={modelsFetchAuthStyle === 'x-goog-api-key' ? '/v1beta/models' : '/v1/models'} readOnly={readOnly} ref={field.ref} value={field.value ?? ''} />} />
+          </Field>
+        </>
       )}
       <Controller
         control={control}

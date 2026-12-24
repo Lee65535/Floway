@@ -45,9 +45,17 @@ const defaultValuesFor = (upstream: CustomDashboardUpstreamRecord): CustomFormVa
   manualModels: structuredClone(upstream.manual_models),
 });
 
-function Harness({ ingressHeadersRules = [], clientProfile }: { ingressHeadersRules?: { key: string; value: string | null }[]; clientProfile?: 'claude-code' }) {
+function Harness({ ingressHeadersRules = [], clientProfile, fetchModels, authStyle }: {
+  ingressHeadersRules?: { key: string; value: string | null }[];
+  clientProfile?: 'claude-code';
+  fetchModels?: boolean;
+  authStyle?: CustomDashboardUpstreamRecord['config']['modelsFetch']['authStyle'];
+}) {
   const upstream = record(ingressHeadersRules);
   if (clientProfile) upstream.config.clientProfile = clientProfile;
+  if (fetchModels) upstream.config.modelsFetch.enabled = true;
+  if (authStyle === undefined) delete upstream.config.modelsFetch.authStyle;
+  else upstream.config.modelsFetch.authStyle = authStyle;
   const schema = z.custom<CustomFormValues>().superRefine((values, context) => {
     refineCustomIngressHeaderRules(values.config.ingressHeadersRules, context);
   });
@@ -92,6 +100,21 @@ describe('Custom ingress header rules', () => {
     fireEvent.click(screen.getByRole('option', { name: customWebEn.editor.clientProfileClaudeCode }));
     expect(screen.getByTestId('profile').textContent).toBe('"claude-code"');
     expect(screen.getByText(customWebEn.editor.clientProfileEndpointWarning)).toBeTruthy();
+  });
+
+  it('presents the catalog authentication choice as the same dropdown used elsewhere on the form', () => {
+    renderInApp(<Harness fetchModels authStyle="bearer" />);
+    const auth = screen.getByRole('combobox', { name: customWebEn.editor.fields.fetchModelsAuthStyle });
+    expect(auth.textContent).toContain(customWebEn.editor.auth.bearer);
+    fireEvent.click(auth);
+    fireEvent.click(screen.getByRole('option', { name: 'x-goog-api-key' }));
+    expect(screen.getByRole('combobox', { name: customWebEn.editor.fields.fetchModelsAuthStyle }).textContent).toContain('x-goog-api-key');
+    expect(placeholderOf(screen.getByRole('textbox', { name: customWebEn.editor.fields.catalogPath }))).toBe('/v1beta/models');
+  });
+
+  it('falls back to the server default when the stored authentication style is unset', () => {
+    renderInApp(<Harness fetchModels />);
+    expect(screen.getByRole('combobox', { name: customWebEn.editor.fields.fetchModelsAuthStyle }).textContent).toContain(customWebEn.editor.auth.bearer);
   });
 
   it('maps both presets and custom freeform input without confusing a preset-looking literal', () => {
