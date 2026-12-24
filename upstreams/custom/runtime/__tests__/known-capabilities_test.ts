@@ -1,7 +1,15 @@
 import { describe, expect, test } from 'vitest';
 
-import { enrichCustomModelCapabilities } from '../src/known-capabilities.ts';
+import {
+  enrichCustomModelCapabilities,
+  hasKnownCapability,
+  refreshKnownCapabilities,
+  resetKnownCapabilitiesForTesting,
+} from '../src/known-capabilities.ts';
+import { knownCapabilitiesFromModelsDev } from '../src/models-dev-catalog.ts';
 import { projectCustomManualModels } from '../src/models.ts';
+import { directFetcher } from '@floway-dev/http';
+import { assertEquals, jsonResponse, withMockedFetch } from '@floway-dev/test-utils';
 import type { UpstreamModel, UpstreamRecord } from '@floway-dev/upstream';
 
 const manualRecord = (): UpstreamRecord => ({
@@ -103,5 +111,67 @@ describe('enrichCustomModelCapabilities', () => {
   test('skips non-generation kinds', () => {
     const model = baseModel('text-embedding-3-small', { kind: 'embedding', endpoints: { openaiEmbeddings: {} } });
     expect(enrichCustomModelCapabilities(model)).toEqual(model);
+  });
+});
+describe('models.dev catalog derivation', () => {
+  test('derives efforts, can_disable, limits and modalities, preferring openai rows', () => {
+    const catalog = knownCapabilitiesFromModelsDev({
+      openai: {
+        models: {
+          'gpt-5.4': {
+            reasoning: true,
+            reasoning_options: [{ type: 'effort', values: ['none', 'low', 'medium', 'high'] }],
+            limit: { context: 1050000, input: 922000, output: 128000 },
+            modalities: { input: ['text', 'image', 'pdf'] },
+          },
+        },
+      },
+      other: {
+        models: {
+          'gpt-5.4': { reasoning_options: [{ type: 'toggle' }], limit: { context: 1000 } },
+          'budget-model': { reasoning_options: [{ type: 'budget_tokens', min: 1024, max: 8192 }] },
+        },
+      },
+    });
+    assertEquals(catalog['gpt-5.4'], {
+      x: 1,
+      e: 'low,medium,high',
+      d: 'medium',
+      c: 1050000,
+      p: 922000,
+      o: 128000,
+      m: 'image',
+    });
+    assertEquals(catalog['budget-model'], { b: '1024,8192' });
+  });
+});
+
+describe('runtime catalog refresh', () => {
+  test('fetches models.dev on demand and resolves previously unknown ids', async () => {
+    resetKnownCapabilitiesForTesting();
+    expect(hasKnownCapability('brand-new-model-2099')).toBe(false);
+    await withMockedFetch(
+      () => jsonResponse({
+        openai: { models: { 'brand-new-model-2099': { reasoning_options: [{ type: 'effort', values: ['low', 'high'] }], limit: { context: 200000 } } } },
+      }),
+      async () => {
+        const replaced = await refreshKnownCapabilities(directFetcher, { force: true });
+        expect(replaced).toBe(true);
+      },
+    );
+    expect(hasKnownCapability('brand-new-model-2099')).toBe(true);
+    const enriched = enrichCustomModelCapabilities({
+      id: 'brand-new-model-2099',
+      upstreamModelId: 'brand-new-model-2099',
+      limits: {},
+      kind: 'generation',
+      endpoints: { openaiChatCompletions: {} },
+      opaqueBlobCompatibilityScope: { bindToUpstream: true },
+      options: {} as never,
+    });
+    assertEquals(enriched.generation?.reasoning?.effort, { supported: ['low', 'high'], default: 'high' });
+    assertEquals(enriched.limits.max_context_window_tokens, 200000);
+    resetKnownCapabilitiesForTesting();
+    expect(hasKnownCapability('brand-new-model-2099')).toBe(false);
   });
 });

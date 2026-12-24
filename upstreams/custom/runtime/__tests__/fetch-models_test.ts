@@ -109,3 +109,68 @@ test('fetchCustomModels keeps models but omits one malformed pricing block', asy
     },
   );
 });
+
+test('fetchCustomModels reads OpenRouter-style capability metadata from the upstream catalog', async () => {
+  const { config } = assertCustomUpstreamRecord(upstreamRecord());
+  await withMockedFetch(
+    () => jsonResponse({
+      data: [
+        {
+          id: 'tencent/hy4.1-flash',
+          context_length: 1048576,
+          architecture: { input_modalities: ['text', 'image', 'file'], output_modalities: ['text'] },
+          top_provider: { context_length: 1048576, max_completion_tokens: 65536 },
+          supported_parameters: ['reasoning_effort', 'tools'],
+          reasoning: { mandatory: false, default_enabled: true, supported_efforts: ['high', 'none'], default_effort: 'high' },
+        },
+        {
+          id: 'gpt-5.4',
+          context_length: 1050000,
+          architecture: { input_modalities: ['text', 'image', 'pdf'], output_modalities: ['text'] },
+          top_provider: { max_completion_tokens: 128000 },
+          reasoning: { supported_efforts: ['low', 'medium', 'high', 'xhigh'], default_effort: 'medium' },
+        },
+        {
+          id: 'no-reasoning',
+          context_length: 128000,
+          architecture: { input_modalities: ['text'], output_modalities: ['text'] },
+        },
+      ],
+    }),
+    async () => {
+      const result = await fetchCustomModels(config, directFetcher);
+      const [hy4, gpt54, plain] = result.data;
+      assertEquals(hy4.limits, { max_context_window_tokens: 1048576, max_output_tokens: 65536 });
+      assertEquals(hy4.generation, {
+        modalities: { input: ['text', 'image'], output: ['text'] },
+        reasoning: { can_disable: true, effort: { supported: ['high'], default: 'high' } },
+      });
+      assertEquals(gpt54.limits, { max_context_window_tokens: 1050000, max_output_tokens: 128000 });
+      assertEquals(gpt54.generation, {
+        modalities: { input: ['text', 'image'], output: ['text'] },
+        reasoning: { effort: { supported: ['low', 'medium', 'high', 'xhigh'], default: 'medium' } },
+      });
+      assertEquals(plain.limits, { max_context_window_tokens: 128000 });
+      assertEquals(plain.generation, undefined);
+    },
+  );
+});
+
+test('fetchCustomModels keeps explicit Floway generation fields over third-party shapes', async () => {
+  const { config } = assertCustomUpstreamRecord(upstreamRecord());
+  await withMockedFetch(
+    () => jsonResponse({
+      data: [
+        {
+          id: 'explicit-wins',
+          generation: { reasoning: { effort: { supported: ['high'], default: 'high' } } },
+          reasoning: { supported_efforts: ['low', 'high'], default_effort: 'low' },
+        },
+      ],
+    }),
+    async () => {
+      const result = await fetchCustomModels(config, directFetcher);
+      assertEquals(result.data[0].generation, { reasoning: { effort: { supported: ['high'], default: 'high' } } });
+    },
+  );
+});

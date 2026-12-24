@@ -28,7 +28,7 @@ import {
   validateModelPricing,
 } from '@floway-dev/pricing';
 import { fetchUpstreamModels, generationField, type GenerationModelInfo, opaqueBlobCompatibilityScopeField } from '@floway-dev/upstream';
-import type { ModelKind, OpaqueBlobCompatibilityScope } from '@floway-dev/upstream-shared';
+import type { InputModality, Modality, ModelKind, OpaqueBlobCompatibilityScope } from '@floway-dev/upstream-shared';
 
 export interface CustomRawModel {
   id: string;
@@ -69,14 +69,106 @@ const optionalStringField = (value: unknown): string | undefined => (typeof valu
 const parseLimits = (model: Record<string, unknown>): CustomRawModel['limits'] => {
   const native = isRecord(model.limits) ? model.limits : {};
   const limit = isRecord(model.limit) && optionalNumberField(model.limit.context) !== undefined ? model.limit : {};
+  // Third-party OpenAI-compatible catalogs publish their own limit fields:
+  // OpenRouter carries `context_length` / `top_provider.max_completion_tokens`,
+  // vLLM-style servers carry `max_model_len`. Floway's own `limits` block and
+  // the OpenCode Go `limit` block still win per field.
+  const topProvider = isRecord(model.top_provider) ? model.top_provider : {};
   const limits: NonNullable<CustomRawModel['limits']> = {};
-  const max_output_tokens = optionalNumberField(native.max_output_tokens) ?? optionalNumberField(limit.output);
+  const max_output_tokens = optionalNumberField(native.max_output_tokens)
+    ?? optionalNumberField(limit.output)
+    ?? optionalNumberField(topProvider.max_completion_tokens);
   if (max_output_tokens !== undefined) limits.max_output_tokens = max_output_tokens;
-  const max_context_window_tokens = optionalNumberField(native.max_context_window_tokens) ?? optionalNumberField(limit.context);
+  const max_context_window_tokens = optionalNumberField(native.max_context_window_tokens)
+    ?? optionalNumberField(limit.context)
+    ?? optionalNumberField(model.context_length)
+    ?? optionalNumberField(topProvider.context_length)
+    ?? optionalNumberField(model.max_context_length)
+    ?? optionalNumberField(model.max_model_len);
   if (max_context_window_tokens !== undefined) limits.max_context_window_tokens = max_context_window_tokens;
   const max_prompt_tokens = optionalNumberField(native.max_prompt_tokens) ?? optionalNumberField(limit.input);
   if (max_prompt_tokens !== undefined) limits.max_prompt_tokens = max_prompt_tokens;
   return Object.keys(limits).length > 0 ? limits : undefined;
+};
+
+const stringArrayField = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const out: string[] = [];
+  for (const entry of value) {
+    if (typeof entry === 'string' && entry !== '' && !out.includes(entry)) out.push(entry);
+  }
+  return out.length > 0 ? out : undefined;
+};
+
+const DEFAULT_EFFORT_PREFERENCE = ['medium', 'high', 'low', 'xhigh', 'max', 'minimal'] as const;
+
+const pickDefaultEffort = (efforts: readonly string[]): string =>
+  DEFAULT_EFFORT_PREFERENCE.find(level => efforts.includes(level)) ?? efforts[0]!;
+
+// Capability metadata that OpenAI-compatible catalogs publish in their own
+// shapes (OpenRouter's `reasoning.supported_efforts` /
+// `architecture.input_modalities`, Gemini's `thinking` flag). Anything the
+// upstream declares here takes precedence over the bundled models.dev fallback
+// (`known-capabilities.ts`); fields the upstream leaves out stay undefined so
+// the fallback can fill them.
+const parseUpstreamGeneration = (model: Record<string, unknown>): GenerationModelInfo | undefined => {
+  const out: GenerationModelInfo = {};
+
+  const architecture = isRecord(model.architecture) ? model.architecture : {};
+  const archInput = stringArrayField(architecture.input_modalities)?.filter(
+    (modality): modality is InputModality => modality === 'text' || modality === 'image' || modality === 'audio',
+  );
+  const archOutput = stringArrayField(architecture.output_modalities)?.filter(
+    (modality): modality is Modality => modality === 'text' || modality === 'image',
+  );
+  // Plain text -> text is Floway's implicit default; emitting it would only add
+  // noise and could mask the models.dev fallback's richer modality list.
+  const input = archInput ?? ['text'];
+  const output = archOutput ?? ['text'];
+  const informative = input.some(modality => modality !== 'text') || output.some(modality => modality !== 'text');
+  if (informative) out.modalities = { input, output };
+
+  const reasoning: NonNullable<GenerationModelInfo['reasoning']> = {};
+  const rawReasoning = isRecord(model.reasoning) ? model.reasoning : undefined;
+  const supportedRaw = rawReasoning === undefined ? undefined : stringArrayField(rawReasoning.supported_efforts);
+  if (supportedRaw !== undefined) {
+    if (supportedRaw.some(level => level.toLowerCase() === 'none')) reasoning.can_disable = true;
+    const supported = supportedRaw.filter(level => level.toLowerCase() !== 'none');
+    if (supported.length > 0) {
+      const requested = typeof rawReasoning?.default_effort === 'string' ? rawReasoning.default_effort : undefined;
+      const fallback = pickDefaultEffort(supported);
+      reasoning.effort = {
+        supported,
+        default: requested !== undefined && supported.includes(requested) ? requested : fallback,
+      };
+    }
+  }
+  if (Object.keys(reasoning).length > 0 && reasoning.effort !== undefined) out.reasoning = reasoning;
+
+  return Object.keys(out).length > 0 ? out : undefined;
+};
+
+const mergeGeneration = (
+  explicit: GenerationModelInfo | undefined,
+  derived: GenerationModelInfo | undefined,
+): GenerationModelInfo | undefined => {
+  if (explicit === undefined) return derived;
+  if (derived === undefined) return explicit;
+  const merged: GenerationModelInfo = { ...explicit };
+  if (merged.modalities === undefined && derived.modalities !== undefined) merged.modalities = derived.modalities;
+  if (merged.image_detail_original === undefined && derived.image_detail_original !== undefined) {
+    merged.image_detail_original = derived.image_detail_original;
+  }
+  if (derived.reasoning !== undefined) {
+    const reasoning: NonNullable<GenerationModelInfo['reasoning']> = {
+      ...derived.reasoning,
+      ...explicit.reasoning,
+    };
+    if (reasoning.effort !== undefined || reasoning.budget_tokens !== undefined || reasoning.adaptive !== undefined) {
+      merged.reasoning = reasoning;
+    }
+  }
+  return merged;
 };
 
 const parsePricing = (value: unknown): ModelPricing | undefined => {
@@ -136,10 +228,20 @@ const parseRawModel = (value: unknown): CustomRawModel | null => {
   const kind = parseKind(value.kind);
   if (kind !== undefined) model.kind = kind;
   // Attempt to parse generation metadata; silently skip on malformed data.
+  // Capability fields the catalog publishes in its own shape (OpenRouter's
+  // `reasoning.supported_efforts`, `architecture.input_modalities`, ...) fill
+  // whatever Floway's explicit `generation` block left out.
+  let explicitGeneration: GenerationModelInfo | undefined;
   try {
-    const generation = generationField(value.generation, `${value.id}.generation`);
-    if (generation !== undefined) model.generation = generation;
+    explicitGeneration = generationField(value.generation, `${value.id}.generation`);
   } catch { /* skip */ }
+  const mergedGeneration = mergeGeneration(explicitGeneration, parseUpstreamGeneration(value));
+  if (mergedGeneration !== undefined) {
+    try {
+      const validated = generationField(mergedGeneration, `${value.id}.generation`);
+      if (validated !== undefined) model.generation = validated;
+    } catch { /* skip */ }
+  }
   try {
     const scope = opaqueBlobCompatibilityScopeField(value.opaqueBlobCompatibilityScope, `${value.id}.opaqueBlobCompatibilityScope`);
     if (scope !== undefined) model.opaqueBlobCompatibilityScope = scope;

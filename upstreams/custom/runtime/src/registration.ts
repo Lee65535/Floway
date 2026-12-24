@@ -1,8 +1,10 @@
 import { assertCustomUpstreamRecord } from './config.ts';
 import { CUSTOM_DEFAULT_OPTIONS } from './defaults.ts';
 import { fetchCustomModels } from './fetch-models.ts';
+import { hasKnownCapability, isKnownCapabilityCatalogStale, refreshKnownCapabilities } from './known-capabilities.ts';
 import { projectCustomManualModels, projectCustomModels } from './models.ts';
 import { customPipelines } from './pipelines/index.ts';
+import { directFetcher } from '@floway-dev/http';
 import type { UpstreamRegistration } from '@floway-dev/upstream';
 import { CLAUDE_CODE_CLIENT_PROFILE_OPTIONS } from '@floway-dev/upstream-shared';
 
@@ -38,6 +40,13 @@ export const customUpstreamRegistration: UpstreamRegistration = {
     const { config } = assertCustomUpstreamRecord(record);
     if (!config.modelsFetch.enabled) return projectCustomModels(record, manualModels);
     const response = await fetchCustomModels(config, fetcher);
+    // Local patch: OpenAI-compatible catalogs publish no capability metadata, so
+    // the projection is filled from the models.dev catalog. Refresh that catalog
+    // on demand when a model id is unknown (newly released model) or the cached
+    // copy is a day old, then project with the fresh data.
+    if (response.data.some(model => !hasKnownCapability(model.id)) || isKnownCapabilityCatalogStale()) {
+      await refreshKnownCapabilities(directFetcher);
+    }
     return projectCustomModels(record, manualModels, response);
   },
   projectManualModels: projectCustomManualModels,
